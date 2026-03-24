@@ -307,10 +307,25 @@ class MultiEventScanner:
             resp = self.client.get_markets(status="open", limit=1000)
             markets = resp.get("markets", [])
 
-        logger.info(f"Scanning {len(markets)} markets for yes/no arb...")
+        # Pre-filter: yes/no arb requires yes_ask + no_ask < 1.00
+        # which equals (1 - no_bid) + (1 - yes_bid) < 1.00
+        # which equals yes_bid + no_bid > 1.00
+        # Markets that don't come close can be skipped without an orderbook call.
+        candidates = []
+        for m in markets:
+            yes_bid = m.get("yes_bid") or m.get("yes_price") or 0
+            no_bid = m.get("no_bid") or m.get("no_price") or 0
+            if isinstance(yes_bid, str):
+                yes_bid = float(yes_bid) / 100 if float(yes_bid) > 1 else float(yes_bid)
+            if isinstance(no_bid, str):
+                no_bid = float(no_bid) / 100 if float(no_bid) > 1 else float(no_bid)
+            if yes_bid + no_bid >= 0.99:
+                candidates.append(m)
+
+        logger.info(f"Scanning {len(candidates)}/{len(markets)} markets for yes/no arb (pre-filtered)...")
 
         opportunities = []
-        for market in markets:
+        for market in candidates:
             try:
                 opp = self.detector.scan_yesno_arb(market)
                 if opp:
